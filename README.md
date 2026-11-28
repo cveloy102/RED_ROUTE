@@ -2,7 +2,7 @@
 
 Клиент VPN для **Windows 10 22H2 или Windows 11 x64**. Подключает весь компьютер или только выбранные сайты. Понадобится ваш профиль AmneziaWG или WireGuard в файле `.conf`.
 
-**[Скачать установщик Windows (EXE)](https://github.com/cveloy102/RED_ROUTE/releases/download/v1.0.2/RED_ROUTE-1.0.2-Setup.exe)** · [MSI для автоматизированной установки](https://github.com/cveloy102/RED_ROUTE/releases/download/v1.0.2/RED_ROUTE-1.0.2-win-x64.msi) · [Страница приложения](https://cveloy102.github.io/red-route/)
+**[Скачать установщик Windows (EXE)](https://github.com/cveloy102/RED_ROUTE/releases/download/v1.0.3/RED_ROUTE-1.0.3-Setup.exe)** · [MSI для автоматизированной установки](https://github.com/cveloy102/RED_ROUTE/releases/download/v1.0.3/RED_ROUTE-1.0.3-win-x64.msi) · [Страница приложения](https://cveloy102.github.io/red-route/)
 
 ## Первый запуск
 
@@ -39,8 +39,8 @@
 
 ## Установка
 
-Основной установщик в формате [EXE](https://github.com/cveloy102/RED_ROUTE/releases/download/v1.0.2/RED_ROUTE-1.0.2-Setup.exe) показывает прогресс Windows Installer и результат в одном окне.
-Для автоматизированной установки подходит [пакет MSI](https://github.com/cveloy102/RED_ROUTE/releases/download/v1.0.2/RED_ROUTE-1.0.2-win-x64.msi).
+Основной установщик в формате [EXE](https://github.com/cveloy102/RED_ROUTE/releases/download/v1.0.3/RED_ROUTE-1.0.3-Setup.exe) показывает прогресс Windows Installer и результат в одном окне.
+Для автоматизированной установки подходит [пакет MSI](https://github.com/cveloy102/RED_ROUTE/releases/download/v1.0.3/RED_ROUTE-1.0.3-win-x64.msi).
 Запустить установщик, разрешить UAC, затем открыть RED_ROUTE из меню «Пуск».
 Мастер показывает приветствие и экран успешного завершения. Кнопка «Готово»
 закрывает установщик и открывает приложение, если отмечен флажок запуска.
