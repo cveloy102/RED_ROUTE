@@ -105,6 +105,33 @@ internal static class AuditFixChecks
         }
         try { using var _ = GitHubUpdates.OpenVerified(installer, release with { Sha256 = new string('0', 64) }); assert(false, "Wrong hash rejected"); }
         catch (IOException) { assert(true, "An installer with a different SHA-256 is not opened for launch"); }
+
+        // 10c: setup runs unelevated; the MSI it hands to Windows Installer cannot be swapped while it is installed.
+        var msiBytes = RandomNumberGenerator.GetBytes(3 * 1024 * 1024 + 17);
+        string payloadFolder;
+        using (var payload = RedRoute.Setup.InstallerPayload.Write(new MemoryStream(msiBytes), folder))
+        {
+            payloadFolder = payload.Folder;
+            bool Blocked(Action action) { try { action(); return false; } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return true; } }
+            assert(File.ReadAllBytes(payload.Path).AsSpan().SequenceEqual(msiBytes), "The staged MSI holds exactly the embedded package");
+            assert(Blocked(() => new FileStream(payload.Path, FileMode.Open, FileAccess.Write, FileShare.ReadWrite).Dispose())
+                && Blocked(() => File.Move(payload.Path, payload.Path + ".moved")) && Blocked(() => File.Delete(payload.Path))
+                && Blocked(() => Directory.Move(payload.Folder, payload.Folder + ".moved")),
+                "The staged MSI cannot be rewritten, renamed, deleted or moved with its folder while Windows Installer reads it");
+            assert(Path.GetFileName(payload.Folder).StartsWith("RED_ROUTE-") && Directory.GetParent(payload.Folder)!.FullName == Path.GetFullPath(folder),
+                "Each setup run stages the MSI in a fresh folder of its own");
+        }
+        assert(!Directory.Exists(payloadFolder), "The staged MSI and its folder are removed after installation");
+        var stagedBefore = Directory.GetDirectories(folder, "RED_ROUTE-*").Length;
+        try { using var _ = RedRoute.Setup.InstallerPayload.Write(new MemoryStream(msiBytes), folder, _ => false); assert(false, "Cancelled staging accepted"); }
+        catch (OperationCanceledException) { assert(Directory.GetDirectories(folder, "RED_ROUTE-*").Length == stagedBefore, "Cancelling setup while the MSI is unpacked leaves nothing behind"); }
+        var root = AppContext.BaseDirectory;
+        while (!File.Exists(Path.Combine(root, "RED_ROUTE.sln"))) root = Path.GetDirectoryName(root.TrimEnd(Path.DirectorySeparatorChar)) ?? throw new IOException("Repository root not found");
+        var manifest = File.ReadAllText(Path.Combine(root, "src", "RedRoute.Setup", "setup.manifest"));
+        assert(manifest.Contains("level=\"asInvoker\"") && !manifest.Contains("requireAdministrator"),
+            "Setup never runs elevated, so WPF DLLs it self-extracts into %TEMP% never load with administrator rights");
+        assert(!File.ReadAllText(Path.Combine(root, "src", "RedRoute.App", "MainWindow.Updates.cs")).Contains("\"runas\""),
+            "In-app update starts setup without forcing elevation");
         Directory.Delete(folder, true);
     }
 

@@ -39,10 +39,12 @@ public partial class MainWindow
         var release = availableUpdate;
         var dialog = new UpdateDialog(this, availableUpdate, updater, file =>
         {
-            // Hold a write/delete-denying handle on the verified file until the elevated installer has started.
+            // Hold a write/delete-denying handle on the verified file until the installer has started.
             using var verified = GitHubUpdates.OpenVerified(file, release);
             using var process = Process.GetCurrentProcess();
-            var info = new ProcessStartInfo(file) { UseShellExecute = true, Verb = "runas" };
+            // Setup runs without administrator rights; Windows Installer asks for elevation itself. Forcing elevation
+            // here would load the setup's self-extracted DLLs from the user's %TEMP% into an elevated process.
+            var info = new ProcessStartInfo(file) { UseShellExecute = true };
             info.ArgumentList.Add("--update"); info.ArgumentList.Add("--parent-pid"); info.ArgumentList.Add(Environment.ProcessId.ToString());
             info.ArgumentList.Add("--parent-start"); info.ArgumentList.Add(process.StartTime.ToUniversalTime().Ticks.ToString());
             if (Process.Start(info) == null) throw new IOException("Installer did not start");

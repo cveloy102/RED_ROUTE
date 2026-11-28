@@ -3,6 +3,9 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
 
+// Resolve every native import from System32 only, never from the single-file extraction folder in %TEMP%.
+[assembly: DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+
 namespace RedRoute.Setup;
 
 internal sealed class InstallerWorker
@@ -16,65 +19,44 @@ internal sealed class InstallerWorker
     private string phase = "Подготавливаем установку…";
     public void Cancel() => cancelled = true;
     public void ResetCancellation() => cancelled = false;
-    public uint Install()
+    public uint Install(IntPtr owner)
     {
         total = position = 0; percent = 0;
-        var owner = InstallOwner.Resolve();
-        // The elevated installer must not read a package from the user's writable %TEMP%: another process of the
-        // same user could replace it before Windows Installer opens it. %WINDIR%\Temp does not let users delete or
-        // rename other accounts' folders, and this folder is created with an administrators-only ACL.
-        var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Temp", "RED_ROUTE-" + Guid.NewGuid().ToString("N"));
-        CreateProtectedFolder(folder); var msi = Path.Combine(folder, "RED_ROUTE.msi");
+        var account = InstallOwner.Resolve();
         var logs = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RED_ROUTE", "Installer"); Directory.CreateDirectory(logs);
         LogPath = Path.Combine(logs, "install-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".log");
-        try
+        InstallerPayload payload;
+        using (var resource = Assembly.GetExecutingAssembly().GetManifestResourceStream("RED_ROUTE.Payload.msi") ?? throw new InvalidOperationException("Installer payload missing"))
         {
-            using (var resource = Assembly.GetExecutingAssembly().GetManifestResourceStream("RED_ROUTE.Payload.msi") ?? throw new InvalidOperationException("Installer payload missing"))
-            using (var destination = File.Create(msi))
+            try
             {
-                var buffer = new byte[1024 * 1024]; int count;
-                while ((count = resource.Read(buffer)) > 0)
+                payload = InstallerPayload.Write(resource, Path.GetTempPath(), written =>
                 {
-                    if (cancelled) return 1602;
-                    destination.Write(buffer, 0, count);
-                    ProgressChanged?.Invoke(resource.CanSeek ? resource.Position * 4.0 / resource.Length : 1, phase);
-                }
+                    ProgressChanged?.Invoke(resource.CanSeek ? written * 4.0 / resource.Length : 1, phase);
+                    return !cancelled;
+                });
             }
+            catch (OperationCanceledException) { return 1602; }
+        }
+        // This process runs without administrator rights: the single-file host unpacks WPF's native DLLs into the
+        // user's %TEMP%, and nothing loaded from there may ever run elevated. Windows Installer elevates by itself
+        // and shows only its UAC prompt (INSTALLUILEVEL_NONE | INSTALLUILEVEL_UACONLY), owned by the setup window.
+        using (payload)
+        {
             ProgressChanged?.Invoke(5, phase);
             var callback = new Native.RecordHandler(OnMessage);
-            var previousUi = Native.MsiSetInternalUI(2, IntPtr.Zero); // INSTALLUILEVEL_NONE
+            var window = owner;
+            var previousUi = Native.MsiSetInternalUI(0x2 | 0x200, ref window);
             Native.MsiEnableLog(0x3fff, LogPath, 2);
             var registered = Native.MsiSetExternalUIRecord(callback, 0x0507, IntPtr.Zero, out var previousCallback);
             if (registered != 0) throw new IOException("Cannot monitor Windows Installer");
-            try { return Native.MsiInstallProduct(msi, "REBOOT=ReallySuppress REDROUTEOWNER=" + owner); }
+            try { return Native.MsiInstallProduct(payload.Path, "REBOOT=ReallySuppress REDROUTEOWNER=" + account); }
             finally
             {
-                Native.MsiSetExternalUIRecord(previousCallback, 0, IntPtr.Zero, out _); Native.MsiSetInternalUI(previousUi, IntPtr.Zero); Native.MsiEnableLog(0, null, 0); GC.KeepAlive(callback);
+                var none = IntPtr.Zero;
+                Native.MsiSetExternalUIRecord(previousCallback, 0, IntPtr.Zero, out _); Native.MsiSetInternalUI(previousUi, ref none); Native.MsiEnableLog(0, null, 0); GC.KeepAlive(callback);
             }
         }
-        finally
-        {
-            // Delete only the exact temporary payload created above; never recursively remove an installer directory.
-            try
-            {
-                if (File.Exists(msi)) File.Delete(msi);
-                if (Directory.Exists(folder)) Directory.Delete(folder);
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { /* Temp cleanup must not turn a successful installation into an error. */ }
-        }
-    }
-    internal static void CreateProtectedFolder(string folder)
-    {
-        var acl = new System.Security.AccessControl.DirectorySecurity();
-        acl.SetAccessRuleProtection(true, false);
-        foreach (var type in new[] { System.Security.Principal.WellKnownSidType.LocalSystemSid, System.Security.Principal.WellKnownSidType.BuiltinAdministratorsSid })
-            acl.AddAccessRule(new System.Security.AccessControl.FileSystemAccessRule(new System.Security.Principal.SecurityIdentifier(type, null),
-                System.Security.AccessControl.FileSystemRights.FullControl,
-                System.Security.AccessControl.InheritanceFlags.ContainerInherit | System.Security.AccessControl.InheritanceFlags.ObjectInherit,
-                System.Security.AccessControl.PropagationFlags.None, System.Security.AccessControl.AccessControlType.Allow));
-        // The name contains a fresh GUID; never reuse a directory that somebody else already created.
-        if (Directory.Exists(folder)) throw new IOException("Временная папка установки уже существует.");
-        acl.CreateDirectory(folder);
     }
     private int OnMessage(IntPtr context, uint type, uint record)
     {
@@ -109,7 +91,7 @@ internal sealed class InstallerWorker
     {
         [UnmanagedFunctionPointer(CallingConvention.Winapi)] public delegate int RecordHandler(IntPtr context, uint messageType, uint record);
         [DllImport("msi.dll", CharSet = CharSet.Unicode)] public static extern uint MsiInstallProduct(string path, string commandLine);
-        [DllImport("msi.dll")] public static extern uint MsiSetInternalUI(uint level, IntPtr window);
+        [DllImport("msi.dll")] public static extern uint MsiSetInternalUI(uint level, ref IntPtr window);
         [DllImport("msi.dll")] public static extern uint MsiSetExternalUIRecord(RecordHandler? handler, uint filter, IntPtr context, out RecordHandler? previous);
         [DllImport("msi.dll", CharSet = CharSet.Unicode)] public static extern uint MsiEnableLog(uint mode, string? path, uint attributes);
         [DllImport("msi.dll")] public static extern int MsiRecordGetInteger(uint record, uint field);

@@ -67,7 +67,8 @@ public partial class SetupWindow : Window
         try
         {
             if (updating) await WaitForPreviousAppAsync();
-            var code = await Task.Run(worker.Install);
+            var owner = new System.Windows.Interop.WindowInteropHelper(this).Handle;
+            var code = await Task.Run(() => worker.Install(owner));
             if (code is 0 or 3010)
             {
                 finished = true; Heading.Text = updating ? "RED_ROUTE обновлён" : "RED_ROUTE установлен"; Description.Text = updating ? "Всё готово. Ваши профили и сайты сохранены." : "Всё готово. Можно открыть приложение и добавить профиль подключения.";
